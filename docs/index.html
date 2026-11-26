@@ -948,6 +948,42 @@ formModal=function(){let html=formModal08();if(modal?.startsWith('gifts')){
  const shippingField=formField('shippingDays','Дней на доставку / материалы',g?.shippingDays||'','number','min="0" max="365"');
  return html.replace('<div class="modal-actions">',`<div class="formfield"><p class="hint">Сроки можно оставить пустыми — используются настройки праздника.</p></div>${deliveryField}<div class="formgrid">${makingField}${shippingField}</div><div class="modal-actions">`);
  }return html;};
+// Preserve the reader's position inside the detailed occasion plan when a task changes.
+// draw() replaces the entire #root, including the scrolling modal: without this,
+// ticking or editing a task sends the user to the beginning of a long plan.
+function redrawPlanTaskInPlace(taskId){
+ const before = modal === 'occasion' ? document.querySelector('.occasion-modal') : null;
+ if (!before) { draw(); return; }
+ const beforeBackdrop = before.closest('.modal-bg');
+ const beforeScroll = before.scrollTop;
+ const beforeBackdropScroll = beforeBackdrop?.scrollTop || 0;
+ const beforePageScroll = window.scrollY;
+ const beforeRow = Array.from(before.querySelectorAll('[data-plantask]'))
+   .find(x => x.dataset.plantask === taskId)?.closest('.plan-task');
+ const oldRowTop = beforeRow?.getBoundingClientRect().top;
+ draw();
+ const after = document.querySelector('.occasion-modal');
+ if (!after) return;
+ const afterBackdrop = after.closest('.modal-bg');
+ after.scrollTop = beforeScroll;
+ if (afterBackdrop) afterBackdrop.scrollTop = beforeBackdropScroll;
+ if (Math.abs(window.scrollY - beforePageScroll) > 1) window.scrollTo(0, beforePageScroll);
+ // The "next action" summary may disappear when its checkbox is ticked.
+ // Keep the edited row at the same visual position, even if content above it shifts.
+ if (oldRowTop !== undefined) {
+   const afterRow = Array.from(after.querySelectorAll('[data-plantask]'))
+     .find(x => x.dataset.plantask === taskId)?.closest('.plan-task');
+   if (afterRow) {
+     let delta = afterRow.getBoundingClientRect().top - oldRowTop;
+     for (const scroller of [after, afterBackdrop]) {
+       if (!scroller || Math.abs(delta) < 1 || scroller.scrollHeight <= scroller.clientHeight + 1) continue;
+       const previous = scroller.scrollTop;
+       scroller.scrollTop += delta;
+       delta -= scroller.scrollTop - previous;
+     }
+   }
+ }
+}
 // New interactions are captured before the old bubbling controls.
 document.addEventListener('click',ev=>{
  const el=ev.target.closest('[data-plan-edit08],[data-plan-cancel],[data-plan-recalc],[data-taskdate],[data-taskdate-save],[data-taskdate-cancel],[data-upcoming],[data-homeplan]');if(!el)return;
@@ -957,17 +993,17 @@ document.addEventListener('click',ev=>{
  if(el.hasAttribute('data-plan-recalc')){let plan=occasionPlan(editId,window.occasionYear),event=byId('events',editId);if(plan&&event)syncPlanTasks(plan,event);draw();return}
  if(el.hasAttribute('data-homeplan')){window.occasionYear=Number(el.dataset.year)||new Date().getFullYear();modal='occasion';editId=el.dataset.homeplan;occasionEditMode=false;draw();return}
  if(el.hasAttribute('data-upcoming')){window.occasionYear=Number(el.dataset.year)||new Date().getFullYear();modal='occasion';editId=el.dataset.upcoming;occasionEditMode=false;draw();return}
- if(el.hasAttribute('data-taskdate')){editingTaskDateId=el.dataset.taskdate;draw();return}
- if(el.hasAttribute('data-taskdate-cancel')){editingTaskDateId=null;draw();return}
+ if(el.hasAttribute('data-taskdate')){editingTaskDateId=el.dataset.taskdate;redrawPlanTaskInPlace(el.dataset.taskdate);return}
+ if(el.hasAttribute('data-taskdate-cancel')){const taskId=editingTaskDateId;editingTaskDateId=null;redrawPlanTaskInPlace(taskId);return}
  if(el.hasAttribute('data-taskdate-save')){let task=db.planTasks.find(t=>t.id===el.dataset.taskdateSave);if(!task)return;
    let v=document.querySelector(`[data-taskdate-input="${task.id}"]`)?.value;
    if(!/^\d{4}-\d{2}-\d{2}$/.test(v||'')){alert('Выбери дату');return}
-   task.dueDate=v;task.manualDate=true;editingTaskDateId=null;draw();return;
+   task.dueDate=v;task.manualDate=true;editingTaskDateId=null;redrawPlanTaskInPlace(task.id);return;
  }
 
 },true);
 document.addEventListener('change',ev=>{let taskId=ev.target.dataset.plantask;if(!taskId)return;
- ev.stopImmediatePropagation();let task=db.planTasks.find(x=>x.id===taskId);if(task){task.done=ev.target.checked;draw()}
+ ev.stopImmediatePropagation();let task=db.planTasks.find(x=>x.id===taskId);if(task){task.done=ev.target.checked;redrawPlanTaskInPlace(taskId)}
 },true);
 
 // v0.9: date UX, consolidated profiles, optional event plans and linked gifts.
